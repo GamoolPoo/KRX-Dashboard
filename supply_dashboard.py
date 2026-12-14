@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""투자자별 수급강도 대시보드 생성기 (pykrx)
+
+수급강도(%) = 순매수거래대금 ÷ 시가총액 × 100
+
+준비
+    pip install pykrx pandas openpyxl
+    (KRX 로그인이 필요한 API가 있으면 환경변수 KRX_ID, KRX_PW 를 설정하세요)
+
+실행
+    python supply_dashboard.py                    # 가장 최근 거래일
+    python supply_dashboard.py --date 20261211    # 날짜 지정
+    python supply_dashboard.py --top 30 --min-cap 500 --open
+
+결과 (out 폴더)
+    수급강도_YYYYMMDD.html   브라우저로 열면 되는 대시보드
+    수급강도_YYYYMMDD.xlsx   같은 내용을 엑셀로 정리
+
+참고
+    - 당일 최종 매매내역은 오후 6시 이후에 제공됩니다.
+    - KRX 서버 부담을 줄이려고 호출 사이에 쉬는 시간을 둡니다. 전체 실행에 몇 분 걸려요.
+    - 업종별 수급강도는 코스피 업종지수 구성종목 기준입니다.
+    - 제공 데이터는 공식 데이터와 다를 수 있으니 참고용으로만 쓰세요.
+"""
+import argparse
+import json
+import os
+import sys
+import time
+import webbrowser
+from datetime import datetime, timedelta, timezone
+
+import pandas as pd
+from pykrx import stock
+
+INVESTORS = ["사모", "연기금", "투신", "외국인"]
+MARKETS = ["KOSPI", "KOSDAQ"]
+PERIODS = {"1": 1, "5": 5}  # 키: 누적 영업일 수
+SLEEP = 1.0
+
+
+# ---------------------------------------------------------------- 날짜
+def find_last_date(arg):
+    """데이터가 있는 가장 최근 거래일(YYYYMMDD)을 찾는다."""
+    if arg:
+        return arg
+    d = datetime.now(timezone(timedelta(hours=9)))  # 한국 시간 (서버가 UTC여도 동작)
+    if d.hour < 18:  # 당일 확정 데이터는 18시 이후
+        d -= timedelta(days=1)
+    for _ in range(10):
+        ds = d.strftime("%Y%m%d")
+        try:
+            df = stock.get_market_cap(ds)
+            if df is not None and len(df) and df["시가총액"].sum() > 0:
+                return ds
+        except Exception:
+            pass
+        d -= timedelta(days=1)
+    sys.exit("최근 거래일을 찾지 못했어요. --date 로 날짜를 직접 지정해 주세요.")
+
+
+def trading_days(end, span=30):
+    """end 이전 거래일 목록 (삼성전자 일봉의 날짜를 거래일로 사용)."""
+    start = (datetime.strptime(end, "%Y%m%d") - timedelta(days=span)).strftime("%Y%m%d")
+    df = stock.get_market_ohlcv(start, end, "005930")
+    return [pd.Timestamp(i).strftime("%Y%m%d") for i in df.index]
+
+
+# ---------------------------------------------------------------- 데이터
+def get_cap(date, market):
+    try:
+        df = stock.get_market_cap(date, market=market)
+    except TypeError:
+        df = stock.get_market_cap(date)
+    return df["시가총액"]
+
+
+def investor_table(start, end, market, inv, cap):
+    """한 시장·투자자의 종목별 순매수대금과 수급강도 (시총 필터 전)."""
+    df = stock.get_market_net_purchases_of_equities(start, end, market, inv)
+    time.sleep(SLEEP)
+    if df is None or df.empty:
+        return pd.DataFrame()
+    df = df.copy()
+    df["시총"] = cap.reindex(df.index)
+    df = df[df["시총"] > 0]
+    df["강도"] = df["순매수거래대금"] / df["시총"] * 100
+    df["시장"] = market
+    return df
+
+
+def sector_members(date):
+    """코스피 업종지수(1005~1026)와 구성종목."""
+    out = {}
+    for code in stock.get_index_ticker_list(date, "KOSPI"):
+        if str(code).isdigit() and 1005 <= int(code) <= 1026:
+            name = stock.get_index_ticker_name(code)
+            out[code] = {"name": name, "tickers": stock.get_index_portfolio_deposit_file(code, date)}
+            time.sleep(0.5)
+    return out
+
+
+def sector_rows(table_kospi, cap_kospi, sectors):
+    rows = []
+    for info in sectors.values():
+        t = info["tickers"]
+        cap_sum = cap_kospi.reindex(t).sum()
+        if not cap_sum:
+            continue
+        net = 0
+        if not table_kospi.empty:
+            net = table_kospi["순매수거래대금"].reindex(t).fillna(0).sum()
+        rows.append({"n": info["name"], "mk": "KOSPI", "v": round(net / cap_sum * 100, 4),
+                     "net": int(net), "cap": int(cap_sum)})
+    rows.sort(key=lambda r: r["v"], reverse=True)
+    return rows
+
+
+def stock_rows(df):
+    return [{"n": r["종목명"], "mk": r["시장"], "v": round(float(r["강도"]), 4),
+             "net": int(r["순매수거래대금"]), "cap": int(r["시총"])} for _, r in df.iterrows()]
+
+
+# ---------------------------------------------------------------- 출력
+def to_excel(data, path):
+    labels = {"sector": "업종", "buy": "매수강도", "sell": "매도강도"}
+    recs = []
+    for kind, byp in data["tabs"].items():
+        for per, byi in byp.items():
+            for inv, rows in byi.items():
+                for i, r in enumerate(rows, 1):
+                    recs.append({"구분": labels[kind], "기간": "당일" if per == "1" else f"{per}일 누적",
+                                 "투자자": inv, "순위": i, "이름": r["n"], "시장": r["mk"],
+                                 "수급강도(%)": r["v"], "순매수대금(억)": round(r["net"] / 1e8, 1),
+                                 "시가총액(억)": round(r["cap"] / 1e8)})
+    pd.DataFrame(recs).to_excel(path, index=False, sheet_name="수급강도")
+
+
+def to_html(data, path):
+    html = HTML.replace("__DATA__", json.dumps(data, ensure_ascii=False))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(html)
+
+
+HTML = r"""<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>투자자별 수급강도</title>
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f4f5f8,#0e1016);--card:light-dark(#fff,#171a22);--ink:light-dark(#1a1d27,#e9ebf2);
+--sub:light-dark(#757b8d,#8c92a4);--line:light-dark(#e8eaf0,#262a35);--track:light-dark(#edeff5,#222633);
+--buy:light-dark(#d6303a,#ff6a73);--sell:light-dark(#2d5bdc,#7b9cff);--on:light-dark(#1a1d27,#e9ebf2);--onink:light-dark(#fff,#0e1016)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Pretendard","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif}
+.wrap{max-width:860px;margin:0 auto;padding:22px 16px 48px}
+h1{font-size:26px;margin:0;letter-spacing:-.02em}
+.asof{color:var(--sub);margin:4px 0 18px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.grp{display:flex;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px}
+button{font:inherit;color:var(--sub);background:none;border:0;border-radius:9px;padding:8px 14px;min-height:40px;cursor:pointer}
+button[aria-pressed=true]{background:var(--on);color:var(--onink)}
+button:focus-visible{outline:2px solid var(--sell);outline-offset:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 16px;margin-top:6px}
+.row{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.rk{color:var(--sub);text-align:center;font-size:13px}
+.nm{font-size:16px;word-break:keep-all}
+.mk{color:var(--sub);font-size:12px;margin-left:6px}
+.trk{height:6px;border-radius:3px;background:var(--track);margin-top:6px;overflow:hidden}
+.trk i{display:block;height:100%;border-radius:3px}
+.val{text-align:right;font-variant-numeric:tabular-nums;font-size:15px}
+.val small{display:block;color:var(--sub);font-size:12px}
+.buy{color:var(--buy)}.sell{color:var(--sell)}
+.note{color:var(--sub);font-size:13px;margin:12px 2px 0}
+.empty{padding:28px 0;text-align:center;color:var(--sub)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>투자자별 수급강도</h1>
+<p class="asof" id="asof"></p>
+<div class="bar">
+ <div class="grp" id="tabs">
+  <button data-tab="sector">업종별</button><button data-tab="buy">종목 매수강도</button><button data-tab="sell">종목 매도강도</button>
+ </div>
+ <div class="grp" id="invs"></div>
+ <div class="grp" id="pers"><button data-per="1">당일</button><button data-per="5">5일 누적</button></div>
+</div>
+<div class="card" id="list"></div>
+<p class="note">수급강도(%) = 순매수대금 ÷ 시가총액 × 100. 빨강은 순매수, 파랑은 순매도예요. 데이터는 KRX 기준이며 참고용이에요.</p>
+</div>
+<script>
+const D=__DATA__;
+const INV=D.investors;
+let tab="sector",inv=INV[0],per="1";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const eok=n=>Math.round(n/1e8).toLocaleString("ko-KR")+"억";
+$("#invs").innerHTML=INV.map(i=>`<button data-inv="${i}">${i}</button>`).join("");
+$("#asof").textContent="기준일 "+D.date.slice(0,4)+"."+D.date.slice(4,6)+"."+D.date.slice(6);
+function render(){
+  document.querySelectorAll("[data-tab]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.tab===tab));
+  document.querySelectorAll("[data-inv]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.inv===inv));
+  document.querySelectorAll("[data-per]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.per===per));
+  const rows=((D.tabs[tab]||{})[per]||{})[inv]||[];
+  if(!rows.length){$("#list").innerHTML='<div class="empty">표시할 데이터가 없어요</div>';return}
+  const max=Math.max(...rows.map(r=>Math.abs(r.v)),1e-9);
+  $("#list").innerHTML=rows.map((r,i)=>{
+    const cls=r.v>=0?"buy":"sell",w=Math.max(Math.abs(r.v)/max*100,1.5);
+    const mk=tab==="sector"?"":`<span class="mk">${r.mk==="KOSPI"?"코스피":"코스닥"}</span>`;
+    return `<div class="row"><span class="rk">${i+1}</span>
+      <div><div class="nm">${esc(r.n)}${mk}</div><div class="trk"><i class="${cls}" style="width:${w}%;background:var(--${r.v>=0?"buy":"sell"})"></i></div></div>
+      <div class="val ${cls}">${r.v>0?"+":""}${r.v.toFixed(3)}%<small>${eok(r.net)}</small></div></div>`}).join("");
+}
+document.addEventListener("click",e=>{
+  const b=e.target.closest("button");if(!b)return;
+  if(b.dataset.tab)tab=b.dataset.tab;if(b.dataset.inv)inv=b.dataset.inv;if(b.dataset.per)per=b.dataset.per;render()});
+render();
+</script>
+</body>
+</html>
+"""
+
+
+# ---------------------------------------------------------------- 실행
+def main():
+    ap = argparse.ArgumentParser(description="투자자별 수급강도 대시보드 생성")
+    ap.add_argument("--date", help="기준일 YYYYMMDD (기본: 가장 최근 거래일)")
+    ap.add_argument("--top", type=int, default=20, help="매수/매도 순위 개수 (기본 20)")
+    ap.add_argument("--min-cap", type=float, default=1000, help="최소 시가총액, 억원 (기본 1000)")
+    ap.add_argument("--out", default="out", help="저장 폴더 (기본 out)")
+    ap.add_argument("--open", action="store_true", help="끝나면 브라우저로 열기")
+    args = ap.parse_args()
+
+    if not (os.environ.get("KRX_ID") and os.environ.get("KRX_PW")):
+        print("알림: KRX_ID / KRX_PW 환경변수가 없어요. 로그인이 필요한 데이터에서 오류가 나면 설정해 주세요.")
+
+    end = find_last_date(args.date)
+    days = trading_days(end)
+    print(f"기준일 {end}, 최근 거래일 {len(days)}개 확인")
+    min_cap_won = args.min_cap * 1e8
+
+    caps = {m: get_cap(end, m) for m in MARKETS}
+    sectors = sector_members(end)
+    print(f"업종 {len(sectors)}개 구성종목 불러옴")
+
+    tabs = {"sector": {}, "buy": {}, "sell": {}}
+    for per, n in PERIODS.items():
+        start = days[-n] if len(days) >= n else days[0]
+        for k in tabs:
+            tabs[k][per] = {}
+        for inv in INVESTORS:
+            print(f"  {'당일' if per == '1' else per + '일 누적'} · {inv} ({start}~{end})")
+            tables = {m: investor_table(start, end, m, inv, caps[m]) for m in MARKETS}
+            # 업종은 시총 필터 없이 코스피 전체로 계산
+            tabs["sector"][per][inv] = sector_rows(tables["KOSPI"], caps["KOSPI"], sectors)
+            parts = [t[t["시총"] >= min_cap_won] for t in tables.values() if not t.empty]
+            parts = [t for t in parts if not t.empty]
+            if parts:
+                all_df = pd.concat(parts)
+                tabs["buy"][per][inv] = stock_rows(all_df.nlargest(args.top, "강도"))
+                tabs["sell"][per][inv] = stock_rows(all_df.nsmallest(args.top, "강도"))
+            else:
+                tabs["buy"][per][inv] = tabs["sell"][per][inv] = []
+
+    data = {"date": end, "investors": INVESTORS, "tabs": tabs}
+    os.makedirs(args.out, exist_ok=True)
+    html_path = os.path.join(args.out, f"수급강도_{end}.html")
+    xlsx_path = os.path.join(args.out, f"수급강도_{end}.xlsx")
+    to_html(data, html_path)
+    to_excel(data, xlsx_path)
+    print(f"완료: {html_path}\n      {xlsx_path}")
+    if args.open:
+        webbrowser.open("file://" + os.path.abspath(html_path))
+
+
+if __name__ == "__main__":
+    main()
