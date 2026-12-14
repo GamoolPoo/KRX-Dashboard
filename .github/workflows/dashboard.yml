@@ -1,0 +1,45 @@
+name: 수급강도 대시보드
+
+on:
+  schedule:
+    - cron: "0 10 * * 1-5"   # 평일 한국시간 19:00 (UTC 10:00)
+  workflow_dispatch:          # 수동 실행 버튼
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 라이브러리 설치
+        run: pip install pykrx pandas openpyxl
+
+      - name: 대시보드 생성
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+        run: python supply_dashboard.py
+
+      - name: 배포 폴더 정리
+        run: |
+          mkdir site
+          cp "$(ls -t out/*.html | head -1)" site/index.html
+          cp "$(ls -t out/*.xlsx | head -1)" site/latest.xlsx
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path:
