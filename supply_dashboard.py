@@ -228,7 +228,7 @@ render();
 # ---------------------------------------------------------------- 실행
 # ---------------------------------------------------------------- 동시 매수 (대시보드 매수강도 순위 안에서만)
 def overlap_rows(buy_per):
-    """각 투자자 매수강도 순위표(buy_per[inv] = 행 리스트)에서 3곳 이상에 동시에 오른 종목."""
+    """각 투자자 매수강도 순위표(buy_per[inv] = 행 리스트)에서 종목별로 몇 곳에 올랐는지 집계 (1~4곳)."""
     seen = {}
     for inv in INVESTORS:
         for rank, r in enumerate(buy_per.get(inv, []), 1):
@@ -236,7 +236,7 @@ def overlap_rows(buy_per):
             seen.setdefault(key, {})[inv] = {"rank": rank, "v": r["v"]}
     rows = []
     for (name, mk), d in seen.items():
-        if len(d) >= 3:
+        if len(d) >= 1:
             rows.append({"n": name, "mk": mk, "cnt": len(d), "by": d,
                          "sum": round(sum(x["v"] for x in d.values()), 4)})
     rows.sort(key=lambda r: (r["cnt"], r["sum"]), reverse=True)
@@ -265,21 +265,25 @@ def to_overlap_html(rows, end, top, label):
         return (f"<div class='wrap'><table><thead><tr><th>종목</th>{head}<th>합산(%)</th>{extra}"
                 f"</tr></thead><tbody>{body}</tbody></table></div>")
 
-    r4 = [r for r in rows if r["cnt"] == 4]
-    r3 = [r for r in rows if r["cnt"] == 3]
+    secs, nav = "", ""
+    for n in (4, 3, 2, 1):
+        sub = [r for r in rows if r["cnt"] == n]
+        nav += f'<a href="#c{n}">{n}곳 {len(sub)}</a> '
+        secs += f'<h2 id="c{n}">{n}곳 동시 매수 ({len(sub)}종목)</h2>{table(sub, n == 3)}'
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>동시 매수 종목</title>
 <style>
 body{{font-family:-apple-system,'Noto Sans KR',sans-serif;margin:16px;background:#fafafa;color:#222}}
 h1{{font-size:20px}} h2{{font-size:16px;margin-top:26px}} .note{{color:#777;font-size:12px}}
+nav a{{display:inline-block;margin:4px 8px 0 0;padding:4px 10px;border:1px solid #ccc;border-radius:14px;color:#333;text-decoration:none;font-size:13px}}
 .wrap{{overflow-x:auto}} table{{border-collapse:collapse;font-size:13px;white-space:nowrap}}
 th,td{{padding:6px 10px;border-bottom:1px solid #ddd;text-align:right}}
 th:first-child,td.nm{{text-align:left}} .buy{{color:#d33}} .no{{color:#bbb}} .mk{{color:#999;font-size:11px}}
 </style></head><body>
-<h1>4곳·3곳 동시 매수 종목 <span class="note">({label})</span></h1>
+<h1>동시 매수 종목 <span class="note">({label})</span></h1>
 <p class="note">기준일 {end} · 대시보드 매수강도 상위 {top}위 안에서만 집계 · 셀: 순위 / 수급강도(%) · 합산 = 오른 주체들의 강도 합</p>
-<h2>4곳 동시 ({len(r4)}종목)</h2>{table(r4, False)}
-<h2>3곳 동시 ({len(r3)}종목)</h2>{table(r3, True)}
+<nav>{nav}</nav>
+{secs}
 </body></html>"""
 
 
@@ -334,7 +338,7 @@ def main():
         path = os.path.join(args.out, f"multi_buy_{per}d_{end}.html")
         with open(path, "w", encoding="utf-8") as f:
             f.write(to_overlap_html(rows, end, args.top, label))
-        print(f"동시 매수({label}): 4곳 {sum(r['cnt']==4 for r in rows)}종목 · 3곳 {sum(r['cnt']==3 for r in rows)}종목 -> {path}")
+        print(f"동시 매수({label}): " + " · ".join(f"{n}곳 {sum(r['cnt']==n for r in rows)}종목" for n in (4, 3, 2, 1)) + f" -> {path}")
     print(f"완료: {html_path}\n      {xlsx_path}")
     if args.open:
         webbrowser.open("file://" + os.path.abspath(html_path))
