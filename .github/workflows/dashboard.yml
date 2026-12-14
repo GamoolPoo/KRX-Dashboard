@@ -37,8 +37,9 @@ jobs:
       - name: 배포 폴더 정리
         run: |
           mkdir site
-          cp "$(ls -t out/*.html | head -1)" site/index.html
+          cp "$(ls -t out/수급강도_*.html | head -1)" site/index.html
           cp "$(ls -t out/*.xlsx | head -1)" site/latest.xlsx
+          cp "$(ls -t out/multi_buy_5d_*.html | head -1)" site/multi.html
 
       - uses: actions/upload-pages-artifact@v3
         with:
