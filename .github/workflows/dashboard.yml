@@ -40,6 +40,7 @@ jobs:
           cp "$(ls -t out/수급강도_*.html | head -1)" site/index.html
           cp "$(ls -t out/*.xlsx | head -1)" site/latest.xlsx
           cp "$(ls -t out/multi_buy_5d_*.html | head -1)" site/multi.html
+          cp "$(ls -t out/multi_buy_*.json | head -1)" site/multi.json
 
       - uses: actions/upload-pages-artifact@v3
         with:
