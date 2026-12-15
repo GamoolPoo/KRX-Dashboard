@@ -40,18 +40,33 @@ SLEEP = 1.0
 
 
 # ---------------------------------------------------------------- 날짜
-def find_last_date(arg):
-    """데이터가 있는 가장 최근 거래일(YYYYMMDD)을 찾는다."""
+def kst_now():
+    return datetime.now(timezone(timedelta(hours=9)))  # 한국 시간 (서버가 UTC여도 동작)
+
+
+def has_flow(ds):
+    """그날 투자자별 순매수 데이터가 실제로 올라왔는지 확인 (장 마감 직후엔 아직 비어 있을 수 있음)."""
+    try:
+        df = stock.get_market_net_purchases_of_equities(ds, ds, "KOSPI", "외국인")
+        return df is not None and len(df) > 0 and df["순매수거래대금"].abs().sum() > 0
+    except Exception:
+        return False
+
+
+def find_last_date(arg, today_from="15:40"):
+    """데이터가 있는 가장 최근 거래일(YYYYMMDD)을 찾는다.
+    today_from(한국시간) 이후에는 당일부터 시도하고, 당일 수급이 아직 없으면 전 거래일로 물러난다."""
     if arg:
         return arg
-    d = datetime.now(timezone(timedelta(hours=9)))  # 한국 시간 (서버가 UTC여도 동작)
-    if d.hour < 18:  # 당일 확정 데이터는 18시 이후
+    d = kst_now()
+    hh, mm = (int(x) for x in today_from.split(":"))
+    if (d.hour, d.minute) < (hh, mm):
         d -= timedelta(days=1)
     for _ in range(10):
         ds = d.strftime("%Y%m%d")
         try:
             df = stock.get_market_cap(ds)
-            if df is not None and len(df) and df["시가총액"].sum() > 0:
+            if df is not None and len(df) and df["시가총액"].sum() > 0 and has_flow(ds):
                 return ds
         except Exception:
             pass
@@ -266,6 +281,7 @@ def to_overlap_html(rows, end, top, label, per="5"):
                 f"</tr></thead><tbody>{body}</tbody></table></div>")
 
     pg = pager_html(per)
+    st, note = stamp_note(end)
     secs, nav = "", ""
     for n in (4, 3, 2, 1):
         sub = [r for r in rows if r["cnt"] == n]
@@ -284,10 +300,21 @@ th:first-child,td.nm{{text-align:left}} .buy{{color:#d33}} .no{{color:#bbb}} .mk
 </style></head><body>
 <h1>동시 매수 종목 <span class="note">({label})</span></h1>
 <div class="pgs">{pg}</div>
-<p class="note">기준일 {end} · 대시보드 매수강도 상위 {top}위 안에서만 집계 · 셀: 순위 / 수급강도(%) · 합산 = 오른 주체들의 강도 합</p>
+<p class="note">기준일 {end} · 갱신 {st} · {note}</p>
+<p class="note">대시보드 매수강도 상위 {top}위 안에서만 집계 · 셀: 순위 / 수급강도(%) · 합산 = 오른 주체들의 강도 합</p>
 <nav>{nav}</nav>
 {secs}
 </body></html>"""
+
+
+def stamp_note(end):
+    """겹침 페이지에 표시할 갱신 시각과 안내 문구. 애프터마켓(~20:00) 거래는 20시 이후 갱신에 반영돼요."""
+    d = kst_now(); st = d.strftime("%Y-%m-%d %H:%M")
+    note = ""
+    if end == d.strftime("%Y%m%d"):
+        note = ("애프터마켓(~20:00) 거래가 다 반영되기 전일 수 있어요 · 20:30 갱신이 최종"
+                if d.hour * 60 + d.minute < 20 * 60 + 10 else "장 종료 후 최종 갱신")
+    return st, note
 
 
 PAGES = [("5", "multi.html", "5일 누적"), ("1", "multi_1d.html", "당일"), ("b", "multi_both.html", "5일·당일 겹침")]
@@ -332,6 +359,7 @@ def to_both_html(rows, end, top):
         return (f"<div class='wrap'><table><thead><tr><th>종목</th><th>5일</th><th>당일</th>{head}<th>합산(%)</th>"
                 f"</tr></thead><tbody>{body}</tbody></table></div>")
 
+    st, note = stamp_note(end)
     strong = [r for r in rows if min(r["c5"], r["c1"]) >= 3]
     rest = [r for r in rows if min(r["c5"], r["c1"]) < 3]
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
@@ -346,6 +374,7 @@ th:first-child,td.nm{{text-align:left}} .buy{{color:#d33;font-weight:700}} .no{{
 </style></head><body>
 <h1>5일 누적 · 당일 겹침 <span class="note">({end} 기준)</span></h1>
 <div class="pgs">{pager_html("b")}</div>
+<p class="note">기준일 {end} · 갱신 {st} · {note}</p>
 <p class="note">5일 누적 순위권과 당일 순위권에 모두 오른 종목 · 대시보드 매수강도 상위 {top}위 안 · 주체 칸: 5일순위/당일순위 (빨강 = 두 기간 모두 오름) · 5일·당일 = 각 기간에 몇 주체가 올랐는지</p>
 <h2>양쪽 모두 3곳 이상 ({len(strong)}종목)</h2>{table(strong)}
 <h2>그 외 양쪽 모두 등장 ({len(rest)}종목)</h2>{table(rest)}
@@ -355,6 +384,7 @@ th:first-child,td.nm{{text-align:left}} .buy{{color:#d33;font-weight:700}} .no{{
 def main():
     ap = argparse.ArgumentParser(description="투자자별 수급강도 대시보드 생성")
     ap.add_argument("--date", help="기준일 YYYYMMDD (기본: 가장 최근 거래일)")
+    ap.add_argument("--today-from", default="15:40", help="이 시각(한국시간) 이후엔 당일 데이터를 먼저 시도 (기본 15:40)")
     ap.add_argument("--top", type=int, default=20, help="매수/매도 순위 개수 (기본 20)")
     ap.add_argument("--min-cap", type=float, default=1000, help="최소 시가총액, 억원 (기본 1000)")
     ap.add_argument("--out", default="out", help="저장 폴더 (기본 out)")
@@ -364,7 +394,7 @@ def main():
     if not (os.environ.get("KRX_ID") and os.environ.get("KRX_PW")):
         print("알림: KRX_ID / KRX_PW 환경변수가 없어요. 로그인이 필요한 데이터에서 오류가 나면 설정해 주세요.")
 
-    end = find_last_date(args.date)
+    end = find_last_date(args.date, args.today_from)
     days = trading_days(end)
     print(f"기준일 {end}, 최근 거래일 {len(days)}개 확인")
     min_cap_won = args.min_cap * 1e8
@@ -398,7 +428,7 @@ def main():
     xlsx_path = os.path.join(args.out, f"수급강도_{end}.xlsx")
     to_html(data, html_path)
     to_excel(data, xlsx_path)
-    multi = {"date": end, "top": args.top}
+    multi = {"date": end, "top": args.top, "at": stamp_note(end)[0]}
     for per, label in (("5", "5일 누적"), ("1", "당일")):
         rows = overlap_rows(tabs["buy"].get(per, {}))
         multi["p" + per] = rows
