@@ -333,12 +333,16 @@ def main():
     xlsx_path = os.path.join(args.out, f"수급강도_{end}.xlsx")
     to_html(data, html_path)
     to_excel(data, xlsx_path)
+    multi = {"date": end, "top": args.top}
     for per, label in (("5", "5일 누적"), ("1", "당일")):
         rows = overlap_rows(tabs["buy"].get(per, {}))
+        multi["p" + per] = rows
         path = os.path.join(args.out, f"multi_buy_{per}d_{end}.html")
         with open(path, "w", encoding="utf-8") as f:
             f.write(to_overlap_html(rows, end, args.top, label))
         print(f"동시 매수({label}): " + " · ".join(f"{n}곳 {sum(r['cnt']==n for r in rows)}종목" for n in (4, 3, 2, 1)) + f" -> {path}")
+    with open(os.path.join(args.out, f"multi_buy_{end}.json"), "w", encoding="utf-8") as f:
+        json.dump(multi, f, ensure_ascii=False)
     print(f"완료: {html_path}\n      {xlsx_path}")
     if args.open:
         webbrowser.open("file://" + os.path.abspath(html_path))
