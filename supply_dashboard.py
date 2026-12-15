@@ -265,10 +265,7 @@ def to_overlap_html(rows, end, top, label, per="5"):
         return (f"<div class='wrap'><table><thead><tr><th>종목</th>{head}<th>합산(%)</th>{extra}"
                 f"</tr></thead><tbody>{body}</tbody></table></div>")
 
-    pages = [("5", "multi.html", "5일 누적"), ("1", "multi_1d.html", "당일")]
-    pg = "".join(
-        f'<a class="pg{" on" if k == per else ""}" href="{u}">{t}</a>' for k, u, t in pages
-    )
+    pg = pager_html(per)
     secs, nav = "", ""
     for n in (4, 3, 2, 1):
         sub = [r for r in rows if r["cnt"] == n]
@@ -290,6 +287,68 @@ th:first-child,td.nm{{text-align:left}} .buy{{color:#d33}} .no{{color:#bbb}} .mk
 <p class="note">기준일 {end} · 대시보드 매수강도 상위 {top}위 안에서만 집계 · 셀: 순위 / 수급강도(%) · 합산 = 오른 주체들의 강도 합</p>
 <nav>{nav}</nav>
 {secs}
+</body></html>"""
+
+
+PAGES = [("5", "multi.html", "5일 누적"), ("1", "multi_1d.html", "당일"), ("b", "multi_both.html", "5일·당일 겹침")]
+
+
+def pager_html(cur):
+    return "".join(
+        f'<a class="pg{" on" if k == cur else ""}" href="{u}">{t}</a>' for k, u, t in PAGES
+    )
+
+
+def both_rows(rows5, rows1):
+    """5일 누적 순위권과 당일 순위권에 모두 오른 종목 (각 기간의 주체별 순위 포함)."""
+    m1 = {(r["n"], r["mk"]): r for r in rows1}
+    out = []
+    for r5 in rows5:
+        r1 = m1.get((r5["n"], r5["mk"]))
+        if r1:
+            out.append({"n": r5["n"], "mk": r5["mk"], "c5": r5["cnt"], "c1": r1["cnt"],
+                        "by5": r5["by"], "by1": r1["by"], "sum": round(r5["sum"] + r1["sum"], 4)})
+    out.sort(key=lambda r: (min(r["c5"], r["c1"]), r["c5"] + r["c1"], r["sum"]), reverse=True)
+    return out
+
+
+def to_both_html(rows, end, top):
+    def cell(r, inv):
+        a, b = r["by5"].get(inv), r["by1"].get(inv)
+        if not a and not b:
+            return "<td class='no'>-</td>"
+        t = f"{a['rank'] if a else '-'}/{b['rank'] if b else '-'}"
+        return f"<td class='{'buy' if a and b else ''}'>{t}</td>"
+
+    def table(sub):
+        if not sub:
+            return "<p>해당 종목 없음</p>"
+        head = "".join(f"<th>{i}</th>" for i in INVESTORS)
+        body = ""
+        for r in sub:
+            body += (f"<tr><td class='nm'>{r['n']}<br><span class='mk'>{r['mk']}</span></td>"
+                     f"<td><b>{r['c5']}곳</b></td><td><b>{r['c1']}곳</b></td>"
+                     + "".join(cell(r, i) for i in INVESTORS) + f"<td>{r['sum']:.3f}</td></tr>")
+        return (f"<div class='wrap'><table><thead><tr><th>종목</th><th>5일</th><th>당일</th>{head}<th>합산(%)</th>"
+                f"</tr></thead><tbody>{body}</tbody></table></div>")
+
+    strong = [r for r in rows if min(r["c5"], r["c1"]) >= 3]
+    rest = [r for r in rows if min(r["c5"], r["c1"]) < 3]
+    return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>5일·당일 겹침</title>
+<style>
+body{{font-family:-apple-system,'Noto Sans KR',sans-serif;margin:16px;background:#fafafa;color:#222}}
+h1{{font-size:20px}} h2{{font-size:16px;margin-top:26px}} .note{{color:#777;font-size:12px}}
+.pgs{{margin:6px 0 4px}} a.pg{{display:inline-block;margin-right:8px;padding:6px 14px;border:1px solid #bbb;border-radius:16px;color:#333;text-decoration:none;font-size:14px}} a.pg.on{{background:#222;color:#fff;border-color:#222}}
+.wrap{{overflow-x:auto}} table{{border-collapse:collapse;font-size:13px;white-space:nowrap}}
+th,td{{padding:6px 10px;border-bottom:1px solid #ddd;text-align:right}}
+th:first-child,td.nm{{text-align:left}} .buy{{color:#d33;font-weight:700}} .no{{color:#bbb}} .mk{{color:#999;font-size:11px}}
+</style></head><body>
+<h1>5일 누적 · 당일 겹침 <span class="note">({end} 기준)</span></h1>
+<div class="pgs">{pager_html("b")}</div>
+<p class="note">5일 누적 순위권과 당일 순위권에 모두 오른 종목 · 대시보드 매수강도 상위 {top}위 안 · 주체 칸: 5일순위/당일순위 (빨강 = 두 기간 모두 오름) · 5일·당일 = 각 기간에 몇 주체가 올랐는지</p>
+<h2>양쪽 모두 3곳 이상 ({len(strong)}종목)</h2>{table(strong)}
+<h2>그 외 양쪽 모두 등장 ({len(rest)}종목)</h2>{table(rest)}
 </body></html>"""
 
 
@@ -347,6 +406,11 @@ def main():
         with open(path, "w", encoding="utf-8") as f:
             f.write(to_overlap_html(rows, end, args.top, label, per))
         print(f"동시 매수({label}): " + " · ".join(f"{n}곳 {sum(r['cnt']==n for r in rows)}종목" for n in (4, 3, 2, 1)) + f" -> {path}")
+    both = both_rows(multi.get("p5", []), multi.get("p1", []))
+    bpath = os.path.join(args.out, f"multi_buy_both_{end}.html")
+    with open(bpath, "w", encoding="utf-8") as f:
+        f.write(to_both_html(both, end, args.top))
+    print(f"5일·당일 겹침: {len(both)}종목 -> {bpath}")
     with open(os.path.join(args.out, f"multi_buy_{end}.json"), "w", encoding="utf-8") as f:
         json.dump(multi, f, ensure_ascii=False)
     print(f"완료: {html_path}\n      {xlsx_path}")
