@@ -33,7 +33,7 @@ jobs:
         env:
           KRX_ID: ${{ secrets.KRX_ID }}
           KRX_PW: ${{ secrets.KRX_PW }}
-        run: python supply_dashboard.py
+        run: python supply_dashboard.py --min-cap 2000
 
       - name: 배포 폴더 정리
         run: |
