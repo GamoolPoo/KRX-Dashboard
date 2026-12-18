@@ -258,7 +258,197 @@ def overlap_rows(buy_per):
     return rows
 
 
+OVERLAP_TEMPLATE = r'''<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>동시 매수 종목</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:-apple-system,'Noto Sans KR',sans-serif;margin:0;padding:14px;background:#f4f5f8;color:#1b1d22;max-width:760px;margin:0 auto}
+h1{font-size:19px;margin:4px 0 6px} .note{color:#777;font-size:12px;margin:2px 0}
+.pgs{margin:8px 0 6px} a.pg{display:inline-block;margin-right:8px;padding:6px 14px;border:1px solid #bbb;border-radius:16px;color:#333;text-decoration:none;font-size:14px;background:#fff}
+a.pg.on{background:#222;color:#fff;border-color:#222}
+.card{background:#fff;border:1px solid #e6e8ee;border-radius:16px;padding:14px;margin:10px 0}
+.card h3{font-size:13px;font-weight:600;color:#6b7280;margin:0 0 10px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.tab,.seg button{font:inherit;font-size:13px;padding:6px 12px;border-radius:16px;border:1px solid #cfd3dc;background:#fff;color:#333;cursor:pointer}
+.tab.on,.seg button.on{background:#111;color:#fff;border-color:#111}
+.seg{display:flex;gap:6px}
+.bar{display:flex;gap:2px;height:26px;border-radius:13px;overflow:hidden;margin-bottom:10px}
+.bar i{display:block;min-width:6px;background:#ccd0dc}.bar i.g{background:#ccd0dc}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font:inherit;font-size:13px;padding:5px 11px;border-radius:15px;border:1px solid #d9dce4;background:#eef0f4;color:#6b7280;cursor:pointer;white-space:nowrap}
+.chip em{font-style:normal;opacity:.7;margin-left:2px}
+.chip.sel{outline:2px solid #111;outline-offset:1px}
+.chip.th{background:#fff;border-radius:16px;color:#555}
+.list{margin:8px 0}
+.grp{display:flex;align-items:center;gap:8px;margin:16px 4px 6px;font-weight:700;font-size:15px}
+.grp i{width:10px;height:10px;border-radius:50%;background:var(--c)}
+.grp small{color:#888;font-weight:500}
+.row{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #eceef3;border-radius:14px;padding:12px 14px 12px 10px;margin:8px 0;position:relative}
+.row:before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:4px;border-radius:2px;background:var(--c)}
+.rk{width:22px;text-align:center;color:#8a8f9c;font-style:normal;font-size:14px;margin-left:6px}
+.mid{flex:1;min-width:0}
+.nm{font-size:17px;font-weight:700}
+.nm small{font-size:11px;color:#9aa0ac;font-weight:500;margin-left:4px}
+.cnt{display:inline-block;margin-left:6px;font-size:11px;font-weight:700;padding:1px 7px;border-radius:9px;background:#e8eaf0;color:#555;vertical-align:middle}
+.cnt.c4{background:#d9534f;color:#fff}.cnt.c3{background:#f1c9c7;color:#a02925}
+.rowchips{display:flex;gap:5px;flex-wrap:wrap;margin:6px 0 2px}
+.rowchips .chip{font-size:12px;padding:2px 9px;cursor:default}
+.rowchips .chip.th{border-radius:14px}
+.add{font:inherit;font-size:12px;border:1px dashed #c4c8d2;background:transparent;color:#8a8f9c;border-radius:14px;padding:2px 8px;cursor:pointer}
+.inv{font-size:12px;color:#888;margin-top:3px}
+.val{font-size:19px;font-weight:600;color:#d33;white-space:nowrap}
+.foot{margin:18px 0 8px}.foot button{font:inherit;font-size:13px;padding:6px 12px;border-radius:14px;border:1px solid #bbb;background:#fff;cursor:pointer}
+.hint{color:#888;font-size:12px;line-height:1.5;margin:6px 0}
+.wrap{overflow-x:auto}table{border-collapse:collapse;font-size:13px;white-space:nowrap}
+th,td{padding:6px 10px;border-bottom:1px solid #ddd;text-align:right}th:first-child,td.nm2{text-align:left}
+.buy{color:#d33}.no{color:#bbb}.mk{color:#999;font-size:11px}
+#fallback h2{font-size:16px;margin-top:22px}#fallback nav a{display:inline-block;margin:4px 8px 0 0;padding:4px 10px;border:1px solid #ccc;border-radius:14px;color:#333;text-decoration:none;font-size:13px}
+</style></head><body>
+<h1>동시 매수 종목 <span class="note">(__LABEL__)</span></h1>
+<div class="pgs">__PAGER__</div>
+<p class="note">기준일 __END__ · 갱신 __STAMP__ · __NOTE__</p>
+<p class="note">대시보드 매수강도 상위 __TOP__위 안에서만 집계 · 합산 = 오른 주체들의 수급강도(%) 합</p>
+<div id="app"></div>
+<div id="fallback">__FALLBACK__</div>
+<script>
+(function(){
+var D = __DATA__, INV = D.inv, ROWS = D.rows, LS = 'krx_themes_v1';
+var user = {}; try { user = JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch (e) {}
+var PAL = ['#d9534f', '#3f6fd8', '#3f9b6e', '#e0922f', '#8e5bd0'], GRAY = '#d6d9e0';
+var S = { cnt: 0, sec: null, th: null, view: 'rank' };
+function esc(s) { return String(s).replace(/[&<>"']/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function themes(r) { var a = (r.th || []).concat(user[r.n] || []); return a.filter(function(x, i) { return x && a.indexOf(x) === i; }); }
+function rgba(h, a) { var n = parseInt(h.slice(1), 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; }
+function byRank(a, b) { return (b.cnt - a.cnt) || (b.sum - a.sum); }
+function fmt(v) { return (v >= 0 ? '+' : '') + v.toFixed(2); }
+var hasSec = ROWS.some(function(r) { return r.sec; });
+
+function render() {
+  var base = ROWS.filter(function(r) { return !S.cnt || r.cnt === S.cnt; });
+  // 업종 구성 (곳수 필터까지만 적용 → 칩을 눌러 업종을 바꿔 볼 수 있게)
+  var sc = {};
+  base.forEach(function(r) { var k = r.sec || ''; (sc[k] = sc[k] || { n: 0, sum: 0 }); sc[k].n++; sc[k].sum += r.sum; });
+  var keys = Object.keys(sc).filter(function(k) { return k; }).sort(function(a, b) { return (sc[b].n - sc[a].n) || (sc[b].sum - sc[a].sum); });
+  var multi = keys.filter(function(k) { return sc[k].n >= 2; }).slice(0, PAL.length), col = {};
+  multi.forEach(function(k, i) { col[k] = PAL[i]; });
+  var bar = '';
+  multi.forEach(function(k) { bar += '<i style="flex:' + sc[k].n + ';background:' + col[k] + '"></i>'; });
+  keys.filter(function(k) { return !col[k]; }).concat(sc[''] ? [''] : []).forEach(function(k) { for (var i = 0; i < sc[k].n; i++) bar += '<i class="g" style="flex:1"></i>'; });
+  var order = multi.concat(keys.filter(function(k) { return !col[k]; })).concat(sc[''] ? [''] : []);
+  var secChips = order.map(function(k) {
+    var c = col[k], sty = c ? ' style="color:' + c + ';background:' + rgba(c, .12) + ';border-color:' + rgba(c, .35) + '"' : '';
+    return '<button class="chip' + (S.sec === k ? ' sel' : '') + '" data-sec="' + esc(k) + '"' + sty + '>' + esc(k || '미분류') + ' <em>' + sc[k].n + '</em></button>';
+  }).join('');
+  // 테마 구성
+  var tc = {};
+  base.forEach(function(r) { themes(r).forEach(function(t) { tc[t] = (tc[t] || 0) + 1; }); });
+  var tk = Object.keys(tc).sort(function(a, b) { return (tc[b] - tc[a]) || (a < b ? -1 : 1); });
+  var thChips = tk.map(function(t) { return '<button class="chip th' + (S.th === t ? ' sel' : '') + '" data-th="' + esc(t) + '">#' + esc(t) + ' <em>' + tc[t] + '</em></button>'; }).join('');
+  // 목록
+  var rows = base.filter(function(r) { return (S.sec === null || (r.sec || '') === S.sec) && (S.th === null || themes(r).indexOf(S.th) >= 0); });
+  function rowHtml(r, rk) {
+    var c = col[r.sec] || GRAY, th = themes(r);
+    var chips = (r.sec ? '<span class="chip"' + (col[r.sec] ? ' style="color:' + c + ';background:' + rgba(c, .12) + ';border-color:' + rgba(c, .35) + '"' : '') + '>' + esc(r.sec) + '</span>' : '')
+      + th.map(function(t) { return '<span class="chip th">#' + esc(t) + '</span>'; }).join('')
+      + '<button class="add" data-add="' + esc(r.n) + '">＋테마</button>';
+    var inv = INV.filter(function(i) { return r.by[i]; }).map(function(i) { return i + ' ' + r.by[i].rank + '위'; }).join(' · ');
+    return '<div class="row" style="--c:' + c + '"><i class="rk">' + rk + '</i><div class="mid"><div class="nm">' + esc(r.n) + '<small>' + esc(r.mk) + '</small><span class="cnt c' + r.cnt + '">' + r.cnt + '곳</span></div>'
+      + '<div class="rowchips">' + chips + '</div><div class="inv">' + inv + '</div></div><div class="val">' + fmt(r.sum) + '</div></div>';
+  }
+  var list = '';
+  if (!rows.length) list = '<p class="hint">조건에 맞는 종목이 없어요.</p>';
+  else if (S.view === 'rank') list = rows.slice().sort(byRank).map(function(r, i) { return rowHtml(r, i + 1); }).join('');
+  else {
+    var g = {};
+    rows.forEach(function(r) { (g[r.sec || ''] = g[r.sec || ''] || []).push(r); });
+    var gk = Object.keys(g).sort(function(a, b) { if (!a) return 1; if (!b) return -1; return (g[b].length - g[a].length) || (g[b].reduce(function(s, r) { return s + r.sum; }, 0) - g[a].reduce(function(s, r) { return s + r.sum; }, 0)); });
+    list = gk.map(function(k) {
+      return '<div class="grp" style="--c:' + (col[k] || GRAY) + '"><i></i>' + esc(k || '미분류') + ' <small>' + g[k].length + '종목</small></div>'
+        + g[k].sort(byRank).map(function(r, i) { return rowHtml(r, i + 1); }).join('');
+    }).join('');
+  }
+  var cntTabs = [[0, '전체']].concat([4, 3, 2, 1].map(function(n) { return [n, n + '곳']; })).map(function(t) {
+    var n = t[0] ? ROWS.filter(function(r) { return r.cnt === t[0]; }).length : ROWS.length;
+    return '<button class="tab' + (S.cnt === t[0] ? ' on' : '') + '" data-cnt="' + t[0] + '">' + t[1] + ' ' + n + '</button>';
+  }).join('');
+  var multiTxt = multi.length ? '(' + multi.length + '개 업종에 2종목 이상)' : '';
+  document.getElementById('app').innerHTML =
+    '<div class="tabs">' + cntTabs + '</div>'
+    + '<div class="card"><h3>업종 구성 · 같은 색 = 같은 업종 ' + multiTxt + '</h3>'
+    + (hasSec ? '<div class="bar">' + bar + '</div><div class="chips">' + secChips + '</div>' : '<p class="hint">업종 정보를 가져오지 못했어요. 다음 갱신에 다시 시도해요.</p>') + '</div>'
+    + '<div class="card"><h3>테마 구성</h3>' + (thChips ? '<div class="chips">' + thChips + '</div>' : '<p class="hint">아직 테마가 없어요. 종목 아래 「＋테마」로 직접 달 수 있어요.</p>') + '</div>'
+    + '<div class="seg"><button class="' + (S.view === 'rank' ? 'on' : '') + '" data-view="rank">순위순</button><button class="' + (S.view === 'grp' ? 'on' : '') + '" data-view="grp">업종별 묶기</button></div>'
+    + (S.sec !== null || S.th !== null ? '<p class="hint">필터: ' + (S.sec !== null ? esc(S.sec || '미분류') + ' ' : '') + (S.th !== null ? '#' + esc(S.th) : '') + ' · <a href="#" data-clear="1">해제</a></p>' : '')
+    + '<div class="list">' + list + '</div>'
+    + '<div class="foot"><button data-copy="1">내 테마 복사(JSON)</button><p class="hint">테마는 KRX가 제공하지 않아 직접 달아요. 「＋테마」로 추가하면 이 기기에 저장돼요. 모든 기기에 반영하려면 위 버튼으로 복사해 저장소의 themes.json에 붙여넣으세요.</p></div>';
+}
+document.getElementById('app').addEventListener('click', function(e) {
+  var t = e.target.closest('[data-cnt],[data-sec],[data-th],[data-view],[data-add],[data-clear],[data-copy]'); if (!t) return;
+  if (t.hasAttribute('data-clear')) { e.preventDefault(); S.sec = null; S.th = null; }
+  else if (t.hasAttribute('data-cnt')) { S.cnt = +t.getAttribute('data-cnt'); }
+  else if (t.hasAttribute('data-sec')) { var k = t.getAttribute('data-sec'); S.sec = S.sec === k ? null : k; }
+  else if (t.hasAttribute('data-th')) { var h = t.getAttribute('data-th'); S.th = S.th === h ? null : h; }
+  else if (t.hasAttribute('data-view')) { S.view = t.getAttribute('data-view'); }
+  else if (t.hasAttribute('data-add')) {
+    var name = t.getAttribute('data-add'), cur = (user[name] || []).join(', ');
+    var v = prompt(name + ' 테마 (쉼표로 구분, 비우면 삭제)\n예: 보안, 양자보안', cur); if (v === null) return;
+    var tags = v.split(/[,\s#]+/).map(function(s) { return s.trim(); }).filter(Boolean);
+    if (tags.length) user[name] = tags; else delete user[name];
+    try { localStorage.setItem(LS, JSON.stringify(user)); } catch (x) {}
+  }
+  else if (t.hasAttribute('data-copy')) {
+    var out = {}; ROWS.forEach(function(r) { var th = themes(r); if (th.length) out[r.n] = th; });
+    Object.keys(user).forEach(function(n) { if (!out[n]) out[n] = user[n]; });
+    var txt = JSON.stringify(out, null, 1);
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(function() { alert('복사했어요. 저장소의 themes.json에 붙여넣으세요.'); }, function() { prompt('복사해 주세요', txt); });
+    else prompt('복사해 주세요', txt);
+    return;
+  }
+  render();
+});
+var fb = document.getElementById('fallback'); if (fb) fb.parentNode.removeChild(fb);
+render();
+})();
+</script></body></html>'''
+
+
+def fetch_sectors(end):
+    """KRX 업종 분류 현황 → {(종목명, 시장): 업종명}. 실패해도 페이지는 업종 없이 만들어요."""
+    out = {}
+    for mk in MARKETS:
+        try:
+            df = stock.get_market_sector_classifications(end, mk)
+            if df is None or len(df) == 0:
+                continue
+            for _, r in df.iterrows():
+                out[(str(r["종목명"]), mk)] = str(r["업종명"])
+        except Exception as e:
+            print(f"업종 정보를 가져오지 못했어요({mk}): {e}")
+    print(f"업종 정보: {len(out)}종목")
+    return out
+
+
+def load_themes(path="themes.json"):
+    """저장소의 themes.json ({"종목명": ["보안", "양자보안"]}) 이 있으면 읽어요. KRX는 테마를 제공하지 않아서 직접 관리해요."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        return {k: [str(x).lstrip("#").strip() for x in v if str(x).strip()] for k, v in d.items() if isinstance(v, list)}
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        print(f"themes.json을 읽지 못했어요: {e}")
+        return {}
+
+
+def enrich(rows, secmap, thmap):
+    for r in rows:
+        r["sec"] = secmap.get((r["n"], r["mk"]), "")
+        r["th"] = thmap.get(r["n"], [])
+
+
 def to_overlap_html(rows, end, top, label, per="5"):
+    # 표는 자바스크립트가 못 도는 곳(검색·요약 도구)에서도 읽히도록 그대로 남겨 두고, 화면에서는 분류 화면으로 바뀌어요.
     def cell(r, inv):
         x = r["by"].get(inv)
         if not x:
@@ -269,42 +459,29 @@ def to_overlap_html(rows, end, top, label, per="5"):
         if not sub:
             return "<p>해당 종목 없음</p>"
         head = "".join(f"<th>{i}</th>" for i in INVESTORS)
-        extra = "<th>빠진 주체</th>" if missing else ""
+        extra = "<th>빠진 주체</th><th>업종</th>" if missing else "<th>업종</th>"
         body = ""
         for r in sub:
             miss = "+".join(i for i in INVESTORS if i not in r["by"])
-            body += (f"<tr><td class='nm'>{r['n']}<br><span class='mk'>{r['mk']}</span></td>"
+            body += (f"<tr><td class='nm2'>{r['n']}<br><span class='mk'>{r['mk']}</span></td>"
                      + "".join(cell(r, i) for i in INVESTORS)
                      + f"<td><b>{r['sum']:.3f}</b></td>"
-                     + (f"<td>{miss}</td>" if missing else "") + "</tr>")
+                     + (f"<td>{miss}</td>" if missing else "") + f"<td>{r.get('sec', '')}</td></tr>")
         return (f"<div class='wrap'><table><thead><tr><th>종목</th>{head}<th>합산(%)</th>{extra}"
                 f"</tr></thead><tbody>{body}</tbody></table></div>")
 
-    pg = pager_html(per)
     st, note = stamp_note(end)
     secs, nav = "", ""
     for n in (4, 3, 2, 1):
         sub = [r for r in rows if r["cnt"] == n]
         nav += f'<a href="#c{n}">{n}곳 {len(sub)}</a> '
         secs += f'<h2 id="c{n}">{n}곳 동시 매수 ({len(sub)}종목)</h2>{table(sub, n == 3)}'
-    return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>동시 매수 종목</title>
-<style>
-body{{font-family:-apple-system,'Noto Sans KR',sans-serif;margin:16px;background:#fafafa;color:#222}}
-h1{{font-size:20px}} h2{{font-size:16px;margin-top:26px}} .note{{color:#777;font-size:12px}}
-.pgs{{margin:6px 0 4px}} a.pg{{display:inline-block;margin-right:8px;padding:6px 14px;border:1px solid #bbb;border-radius:16px;color:#333;text-decoration:none;font-size:14px}} a.pg.on{{background:#222;color:#fff;border-color:#222}}
-nav a{{display:inline-block;margin:4px 8px 0 0;padding:4px 10px;border:1px solid #ccc;border-radius:14px;color:#333;text-decoration:none;font-size:13px}}
-.wrap{{overflow-x:auto}} table{{border-collapse:collapse;font-size:13px;white-space:nowrap}}
-th,td{{padding:6px 10px;border-bottom:1px solid #ddd;text-align:right}}
-th:first-child,td.nm{{text-align:left}} .buy{{color:#d33}} .no{{color:#bbb}} .mk{{color:#999;font-size:11px}}
-</style></head><body>
-<h1>동시 매수 종목 <span class="note">({label})</span></h1>
-<div class="pgs">{pg}</div>
-<p class="note">기준일 {end} · 갱신 {st} · {note}</p>
-<p class="note">대시보드 매수강도 상위 {top}위 안에서만 집계 · 셀: 순위 / 수급강도(%) · 합산 = 오른 주체들의 강도 합</p>
-<nav>{nav}</nav>
-{secs}
-</body></html>"""
+    data = {"inv": INVESTORS, "rows": [
+        {"n": r["n"], "mk": r["mk"], "cnt": r["cnt"], "sum": r["sum"], "sec": r.get("sec", ""), "th": r.get("th", []), "by": r["by"]} for r in rows]}
+    js = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    return (OVERLAP_TEMPLATE.replace("__LABEL__", label).replace("__PAGER__", pager_html(per)).replace("__END__", str(end))
+            .replace("__STAMP__", st).replace("__NOTE__", note).replace("__TOP__", str(top))
+            .replace("__FALLBACK__", f"<nav>{nav}</nav>{secs}").replace("__DATA__", js))
 
 
 def stamp_note(end):
@@ -429,8 +606,10 @@ def main():
     to_html(data, html_path)
     to_excel(data, xlsx_path)
     multi = {"date": end, "top": args.top, "at": stamp_note(end)[0]}
+    secmap, thmap = fetch_sectors(end), load_themes()
     for per, label in (("5", "5일 누적"), ("1", "당일")):
         rows = overlap_rows(tabs["buy"].get(per, {}))
+        enrich(rows, secmap, thmap)
         multi["p" + per] = rows
         path = os.path.join(args.out, f"multi_buy_{per}d_{end}.html")
         with open(path, "w", encoding="utf-8") as f:
