@@ -553,6 +553,20 @@ th:first-child,td.nm{{text-align:left}} .buy{{color:#d33;font-weight:700}} .no{{
 <div class="pgs">{pager_html("b")}</div>
 <p class="note">기준일 {end} · 갱신 {st} · {note}</p>
 <p class="note">5일 누적 순위권과 당일 순위권에 모두 오른 종목 · 대시보드 매수강도 상위 {top}위 안 · 주체 칸: 5일순위/당일순위 (빨강 = 두 기간 모두 오름) · 5일·당일 = 각 기간에 몇 주체가 올랐는지</p>
+<p><input id="q" type="search" placeholder="종목명 검색" style="width:100%;max-width:360px;padding:10px 14px;font-size:15px;border:1px solid #bbb;border-radius:20px;box-sizing:border-box"></p>
+<script>
+document.getElementById('q').addEventListener('input',function(){{
+ var q=this.value.trim().toLowerCase();
+ document.querySelectorAll('tbody tr').forEach(function(tr){{
+   tr.style.display=(!q||tr.textContent.toLowerCase().indexOf(q)>=0)?'':'none';
+ }});
+ document.querySelectorAll('h2').forEach(function(h){{
+   var wrap=h.nextElementSibling, any=false;
+   if(wrap){{wrap.querySelectorAll('tbody tr').forEach(function(tr){{if(tr.style.display!=='none')any=true;}});
+   h.style.display=any?'':'none'; wrap.style.display=any?'':'none';}}
+ }});
+}});
+</script>
 <h2>양쪽 모두 3곳 이상 ({len(strong)}종목)</h2>{table(strong)}
 <h2>그 외 양쪽 모두 등장 ({len(rest)}종목)</h2>{table(rest)}
 </body></html>"""
