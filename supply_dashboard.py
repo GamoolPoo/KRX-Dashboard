@@ -572,7 +572,7 @@ document.getElementById('q').addEventListener('input',function(){{
 </body></html>"""
 
 
-def main():
+def run_once():
     ap = argparse.ArgumentParser(description="투자자별 수급강도 대시보드 생성")
     ap.add_argument("--date", help="기준일 YYYYMMDD (기본: 가장 최근 거래일)")
     ap.add_argument("--today-from", default="15:40", help="이 시각(한국시간) 이후엔 당일 데이터를 먼저 시도 (기본 15:40)")
@@ -639,6 +639,19 @@ def main():
     print(f"완료: {html_path}\n      {xlsx_path}")
     if args.open:
         webbrowser.open("file://" + os.path.abspath(html_path))
+
+
+def main():
+    # KRX 응답이 일시적으로 비거나 막히면 몇 초 만에 종료하는 경우가 있어 최대 3회 재시도
+    for attempt in range(1, 4):
+        try:
+            run_once()
+            return
+        except (Exception, SystemExit) as e:
+            print(f"대시보드 생성 실패 (시도 {attempt}/3): {e}")
+            if attempt == 3:
+                raise
+            time.sleep(60)
 
 
 if __name__ == "__main__":
