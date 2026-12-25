@@ -27,11 +27,18 @@ import json
 import os
 import sys
 import time
+import urllib.request
 import webbrowser
 from datetime import datetime, timedelta, timezone
 
-import pandas as pd
-from pykrx import stock
+try:
+    import pandas as pd
+    from pykrx import stock
+    IMPORT_ERROR = None
+except Exception as _e:  # import 단계 실패도 마지막 정상본 유지로 넘길 수 있게
+    pd = None
+    stock = None
+    IMPORT_ERROR = _e
 
 INVESTORS = ["사모", "연기금", "투신", "외국인"]
 MARKETS = ["KOSPI", "KOSDAQ"]
@@ -44,12 +51,67 @@ def kst_now():
     return datetime.now(timezone(timedelta(hours=9)))  # 한국 시간 (서버가 UTC여도 동작)
 
 
+# KRX 평일 휴장일 (주말은 따로 처리). 임시공휴일이 생기면 여기에 추가하세요.
+KRX_HOLIDAYS = {
+    # 2026
+    "20260101", "20260216", "20260217", "20260218", "20260302", "20260501",
+    "20260505", "20260525", "20260603", "20260717", "20260817", "20260924",
+    "20260925", "20261005", "20261009", "20261225", "20261231",
+    # 2027
+    "20270101", "20270208", "20270209", "20270301", "20270503", "20270505",
+    "20270513", "20270719", "20270816", "20270914", "20270915", "20270916",
+    "20271004", "20271011", "20271227", "20271231",
+}
+
+LIVE_BASE = "https://gamoolpoo.github.io/KRX-Dashboard/"
+
+
+def is_krx_holiday(d=None):
+    """주말이거나 KRX 평일 휴장일이면 True."""
+    d = d or kst_now()
+    return d.weekday() >= 5 or d.strftime("%Y%m%d") in KRX_HOLIDAYS
+
+
+def copy_live_pages(out_dir, reason):
+    """새 데이터를 만들지 않고, 지금 공개 중인 마지막 정상본을 그대로 다시 배포할 수 있게
+    워크플로가 기대하는 파일명으로 out 폴더에 복사한다.
+    휴장일 건너뛰기와 KRX 일시 오류 때 실패 메일 없이 기존 화면을 유지하기 위한 용도다.
+    페이지 안의 기준일·갱신 시각은 바뀌지 않으므로 오래된 데이터인지 화면에서 바로 알 수 있다."""
+    files = [
+        ("", "수급강도_latest.html"),
+        ("latest.xlsx", "수급강도_latest.xlsx"),
+        ("multi.html", "multi_buy_5d_latest.html"),
+        ("multi_1d.html", "multi_buy_1d_latest.html"),
+        ("multi_both.html", "multi_buy_both_latest.html"),
+        ("multi.json", "multi_buy_latest.json"),
+    ]
+    os.makedirs(out_dir, exist_ok=True)
+    for src, dst in files:
+        req = urllib.request.Request(LIVE_BASE + src,
+                                     headers={"User-Agent": "supply-dashboard-fallback"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = r.read()
+        if not data:
+            raise RuntimeError(f"공개 페이지가 비어 있어요: {src or 'index'}")
+        if dst.endswith(".html") and b"<html" not in data[:2000].lower():
+            raise RuntimeError(f"공개 페이지 형식이 아니에요: {src or 'index'}")
+        if dst.endswith(".json"):
+            json.loads(data.decode("utf-8"))
+        if dst.endswith(".xlsx") and not data.startswith(b"PK"):
+            raise RuntimeError("공개 엑셀 파일 형식이 아니에요: latest.xlsx")
+        with open(os.path.join(out_dir, dst), "wb") as f:
+            f.write(data)
+    print(f"::warning::{reason} — 새 데이터 생성은 건너뛰고 마지막 정상본을 그대로 유지해요.",
+          flush=True)
+
+
 def has_flow(ds):
     """그날 투자자별 순매수 데이터가 실제로 올라왔는지 확인 (장 마감 직후엔 아직 비어 있을 수 있음)."""
     try:
         df = stock.get_market_net_purchases_of_equities(ds, ds, "KOSPI", "외국인")
         return df is not None and len(df) > 0 and df["순매수거래대금"].abs().sum() > 0
-    except Exception:
+    except Exception as e:
+        print(f"  {ds} 수급 확인 실패: {type(e).__name__}: {e}", flush=True)
         return False
 
 
@@ -68,8 +130,8 @@ def find_last_date(arg, today_from="15:40"):
             df = stock.get_market_cap(ds)
             if df is not None and len(df) and df["시가총액"].sum() > 0 and has_flow(ds):
                 return ds
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"  {ds} 시가총액 확인 실패: {type(e).__name__}: {e}", flush=True)
         d -= timedelta(days=1)
     sys.exit("최근 거래일을 찾지 못했어요. --date 로 날짜를 직접 지정해 주세요.")
 
@@ -581,6 +643,8 @@ def run_once():
     ap.add_argument("--out", default="out", help="저장 폴더 (기본 out)")
     ap.add_argument("--open", action="store_true", help="끝나면 브라우저로 열기")
     args = ap.parse_args()
+    if stock is None or pd is None:
+        raise RuntimeError(f"라이브러리 불러오기 실패: {IMPORT_ERROR}")
 
     if not (os.environ.get("KRX_ID") and os.environ.get("KRX_PW")):
         print("알림: KRX_ID / KRX_PW 환경변수가 없어요. 로그인이 필요한 데이터에서 오류가 나면 설정해 주세요.")
@@ -641,17 +705,41 @@ def run_once():
         webbrowser.open("file://" + os.path.abspath(html_path))
 
 
+def _out_dir():
+    if "--out" in sys.argv:
+        i = sys.argv.index("--out")
+        if i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+    return "out"
+
+
 def main():
+    # 휴장일(주말·KRX 휴장일)에는 새 데이터를 만들지 않는다.
+    # 워크플로 배포 단계가 out 폴더를 기대하므로, 마지막 정상본을 그대로 복사해
+    # 실패 메일 없이 같은 화면을 유지한다. --date 를 직접 준 경우에만 강제 생성한다.
+    if "--date" not in sys.argv and is_krx_holiday():
+        try:
+            copy_live_pages(_out_dir(), f"오늘({kst_now():%Y-%m-%d})은 KRX 휴장일")
+            return
+        except Exception as e:
+            print(f"휴장일 정상본 복사에 실패해 일반 생성을 시도해요: {e}", flush=True)
     # KRX 응답이 일시적으로 비거나 막히면 몇 초 만에 종료하는 경우가 있어 최대 3회 재시도
+    last_error = None
     for attempt in range(1, 4):
         try:
             run_once()
             return
         except (Exception, SystemExit) as e:
-            print(f"대시보드 생성 실패 (시도 {attempt}/3): {e}")
-            if attempt == 3:
-                raise
-            time.sleep(60)
+            last_error = e
+            print(f"대시보드 생성 실패 (시도 {attempt}/3): {type(e).__name__}: {e}", flush=True)
+            if attempt < 3:
+                time.sleep(60)
+    # 재시도까지 실패해도 마지막 정상본이 있으면 화면을 유지하고 성공으로 끝낸다.
+    # (실패 메일이 반복되는 대신, 페이지의 갱신 시각이 멈춰 있어 오래된 데이터임이 드러난다)
+    try:
+        copy_live_pages(_out_dir(), f"KRX 데이터 생성 3회 실패({last_error})")
+    except Exception:
+        raise last_error
 
 
 if __name__ == "__main__":
